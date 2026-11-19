@@ -7,22 +7,16 @@ let pool;
 (async () => (pool = await initDB()))();
 
 
+// Hora de Perú, sin depender de la zona del servidor
 const nowMysql = () => {
-  const d = new Date();
-  const pad = n => n.toString().padStart(2, "0");
-  return (
-    d.getFullYear() +
-    "-" +
-    pad(d.getMonth() + 1) +
-    "-" +
-    pad(d.getDate()) +
-    " " +
-    pad(d.getHours()) +
-    ":" +
-    pad(d.getMinutes()) +
-    ":" +
-    pad(d.getSeconds())
-  );
+  const p = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Lima",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const g = (t) => p.find((x) => x.type === t).value;
+  return `${g("year")}-${g("month")}-${g("day")} ${g("hour")}:${g("minute")}:${g("second")}`;
 };
 
 
@@ -267,6 +261,15 @@ listarPendientes: async (req, res) => {
         mi.numero_orden,
         mi.op_vinculada,
         mi.observaciones AS observaciones_compras,
+
+        (
+          SELECT vm.observaciones
+          FROM validaciones_movimiento vm
+          WHERE vm.movimiento_id = mi.id
+            AND vm.rol = 'LOGISTICA'
+          ORDER BY vm.created_at DESC
+          LIMIT 1
+        ) AS observaciones_logistica,
 
         (
           SELECT vm.observaciones
@@ -666,7 +669,7 @@ validarMovimiento: async (req, res) => {
     // ===================================================
     // 🗓 FECHA LOGÍSTICA
     // ===================================================
-    const fechaLogistica = nowMysql();
+    
 
 
 
@@ -690,7 +693,7 @@ validarMovimiento: async (req, res) => {
         op_vinculada = ?,
         estado = 'VALIDADO_LOGISTICA',
         usuario_logistica_id = ?,
-        fecha_validacion_logistica = ?
+        fecha_validacion_logistica = UTC_TIMESTAMP()
 
 
       WHERE id = ?
@@ -706,7 +709,6 @@ validarMovimiento: async (req, res) => {
         numero_orden || mov.numero_orden,
         op_vinculada || mov.op_vinculada, 
         usuarioId,
-        fechaLogistica,
         movimientoId,
       ]
     );
@@ -877,6 +879,10 @@ listarMovimientosTodos: async (req, res) => {
         mi.cantidad,
         mi.cantidad_solicitada,
         mi.precio,
+        mi.costo_anterior,
+        mi.stock_resultante,
+        mi.costo_promedio_resultante,
+        mi.valor_stock_resultante,
         mi.estado,
         mi.created_at AS fecha_creacion,
         mi.fecha_validacion_logistica,
@@ -889,6 +895,15 @@ listarMovimientosTodos: async (req, res) => {
         f.nombre AS fabricante,
 
         mi.observaciones AS observaciones_compras,
+
+        (
+          SELECT vm.observaciones
+          FROM validaciones_movimiento vm
+          WHERE vm.movimiento_id = mi.id
+            AND vm.rol = 'LOGISTICA'
+          ORDER BY vm.created_at DESC
+          LIMIT 1
+        ) AS observaciones_logistica,
 
         (
           SELECT CONCAT(IFNULL(mrm.nombre, ''), ' - ', IFNULL(vm.observaciones, ''))
@@ -1218,7 +1233,7 @@ rechazarMovimiento: async (req, res) => {
       SET
         estado = 'RECHAZADO_LOGISTICA',
         usuario_logistica_id = ?,
-        fecha_validacion_logistica = NOW(),
+        fecha_validacion_logistica = UTC_TIMESTAMP(),
         observaciones = CONCAT(IFNULL(observaciones,''), '\n', ?),
         motivo_id = ?
       WHERE id = ?
@@ -1268,6 +1283,10 @@ listarMovimientosPorProducto: async (req, res) => {
         mi.cantidad,
         mi.cantidad_solicitada,
         mi.precio,
+        mi.costo_anterior,
+        mi.stock_resultante,
+        mi.costo_promedio_resultante,
+        mi.valor_stock_resultante,
         mi.estado,
         mi.created_at AS fecha_creacion,
         mi.fecha_validacion_logistica,
@@ -1367,6 +1386,8 @@ listarMovimientosPorProducto: async (req, res) => {
       sp.fabricante_id,
       f.nombre AS fabricante,
       sp.cantidad,
+      sp.costo_promedio,
+      sp.valor_stock,
       sp.updated_at
     FROM stock_producto sp
     INNER JOIN empresas e ON e.id = sp.empresa_id
@@ -1599,9 +1620,7 @@ listarFabricantesPorAlmacen: async (req, res) => {
   }
 },
 
-// =====================================================
-  // 🔁 CREAR CAMBIO DE ALMACÉN (NO MUEVE STOCK)
-  // =====================================================
+
  // =====================================================
 // 🔁 CREAR CAMBIO DE ALMACÉN (NO MUEVE STOCK)
 // =====================================================
@@ -2005,7 +2024,7 @@ validarCambioAlmacenConEdicion: async (req, res) => {
     // ✅ ACTUALIZAR CAMBIO
     await conn.query(
       `UPDATE cambios_almacen
-       SET empresa_id = ?, fabricante_id = ?, almacen_destino_id = ?, cantidad = ?, estado = 'COMPLETADO', fecha_salida = NOW(), fecha_ingreso = NOW(), observaciones = ?
+       SET empresa_id = ?, fabricante_id = ?, almacen_destino_id = ?, cantidad = ?, estado = 'COMPLETADO', fecha_salida = UTC_TIMESTAMP(), fecha_ingreso = UTC_TIMESTAMP(), observaciones = ?
        WHERE id = ?`,
       [empresaDestinoId, fabricanteDestinoId, almacenDestinoId, cant, observaciones || null, id]
     );

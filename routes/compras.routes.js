@@ -5,16 +5,25 @@ const { rolMiddleware } = require("../middlewares/rolMiddleware");
 const upload = require("../middlewares/upload");
 
 router.use(auth);
-router.use(rolMiddleware(["ADMIN_COMPRAS", "ADMIN_VENTAS"]));
+// Lectura: todos los roles de inventario. Escritura: solo compras y max.
+router.use((req, res, next) => {
+  const rol = req.user?.rol; // ajusta al nombre que use tu authMiddleware
+  const lectura = ["ADMIN_COMPRAS", "ADMIN_VENTAS", "ADMIN_LOGISTICA", "ADMIN_CONTABILIDAD", "ADMIN_MAX"];
+  const escritura = ["ADMIN_COMPRAS", "ADMIN_MAX"];
+
+  const permitidos = req.method === "GET" ? lectura : escritura;
+  if (!permitidos.includes(rol)) {
+    return res.status(403).json({ error: "No autorizado" });
+  }
+  next();
+});
 
 router.get("/productos", controller.listarProductos);
 router.get("/productos/:id", controller.obtenerProducto);
 router.get("/categorias", controller.listarCategorias);
+router.post("/categorias", controller.crearCategoria); // 👈 NUEVO
 
 router.get("/productos/:id/atributos", controller.obtenerAtributosProducto);
-
-
-
 
 
 router.post(
@@ -127,6 +136,27 @@ router.post(
   controller.confirmarEliminacionProducto
 );
 
+
+
+router.get("/debug-fechas", async (req, res) => {
+  const { initDB } = require("../config/db");
+  const pool = await initDB();
+  const [rows] = await pool.query(`
+    SELECT
+      mi.id,
+      @@session.time_zone AS tz_sesion,
+      NOW() AS ahora_bd,
+      CAST(mi.created_at AS CHAR) AS created_texto,
+      CAST(mi.fecha_validacion_logistica AS CHAR) AS validacion_texto,
+      mi.created_at AS created_js,
+      mi.fecha_validacion_logistica AS validacion_js
+    FROM movimientos_inventario mi
+    WHERE mi.fecha_validacion_logistica IS NOT NULL
+    ORDER BY mi.id DESC
+    LIMIT 5
+  `);
+  res.json(rows);
+});
 
 
 

@@ -86,7 +86,11 @@ router.get(
 
 
 // 🔓 SOLO LECTURA
+// 🔓 SOLO LECTURA
 router.get("/movimientos/:id/ultima-observacion", ctrl.getUltimaObservacionContabilidad);
+
+// 🔓 DETALLE DE MOVIMIENTO PARA CUALQUIER ROL (solo lectura, con evidencias)
+router.get("/movimientos/:id/detalle-lectura", ctrl.detalleMovimiento);
 
 // =====================
 // Otros

@@ -113,7 +113,7 @@
  
 
 
-  module.exports = {
+module.exports = {
 
     
 
@@ -227,6 +227,44 @@ listarCategorias: async (req, res) => {
 },
 
 
+crearCategoria: async (req, res) => {
+  try {
+    const nombre = String(req.body?.nombre || "").trim();
+
+    if (!nombre) {
+      return res.status(400).json({ error: "El nombre de la categoría es obligatorio" });
+    }
+
+    if (nombre.length > 100) {
+      return res.status(400).json({ error: "El nombre no puede superar los 100 caracteres" });
+    }
+
+    // Si ya existe (sin importar mayúsculas), se devuelve para que el frontend la seleccione
+    const [[existente]] = await pool.query(
+      `SELECT id, nombre FROM categorias WHERE LOWER(nombre) = LOWER(?) LIMIT 1`,
+      [nombre]
+    );
+
+    if (existente) {
+      return res.status(409).json({
+        error: "La categoría ya existe",
+        categoria: { id: existente.id, nombre: existente.nombre }
+      });
+    }
+
+    const [result] = await pool.query(
+      `INSERT INTO categorias (nombre) VALUES (?)`,
+      [nombre]
+    );
+
+    res.status(201).json({ id: result.insertId, nombre });
+  } catch (error) {
+    console.error("❌ Error creando categoría:", error);
+    res.status(500).json({ error: "Error al crear la categoría" });
+  }
+},
+
+
 
   obtenerProducto: async (req, res) => {
     const productoId = req.params.id;
@@ -330,13 +368,22 @@ crearProducto: async (req, res) => {
     // 1️⃣ Que no se repitan dentro del mismo formulario
     const codigosLocales = new Set();
     for (const v of variantesData) {
-      const codigo = v.codigo_modelo.trim();
+      const codigo = (v.codigo_modelo || "").trim();
+      v.codigo_modelo = codigo; // queda limpio para el INSERT
+
+      if (!codigo) throw new Error("Hay una variante sin código (obligatorio)");
+      if (codigo === (productoData.codigo || "").trim()) {
+        throw new Error(`La variante ${codigo} no puede ser igual al código base`);
+      }
+      if (codigosLocales.has(codigo)) {
+        throw new Error(`Código de variante repetido: ${codigo}`);
+      }
+      codigosLocales.add(codigo);
 
       const [[existeComoVariante]] = await conn.query(
         `SELECT id FROM productos WHERE codigo_modelo = ? LIMIT 1`,
         [codigo]
       );
-
       const [[existeComoProducto]] = await conn.query(
         `SELECT id FROM productos WHERE codigo = ? LIMIT 1`,
         [codigo]
@@ -439,22 +486,6 @@ crearProducto: async (req, res) => {
 
         const codigo = v.codigo_modelo.trim();
 
-        const [[existeComoVariante]] = await conn.query(
-          `SELECT id FROM productos WHERE codigo_modelo = ? LIMIT 1`,
-          [codigo]
-        );
-
-        const [[existeComoProducto]] = await conn.query(
-          `SELECT id FROM productos WHERE codigo = ? LIMIT 1`,
-          [codigo]
-        );
-
-        if (existeComoVariante || existeComoProducto) {
-          throw new Error(`El código de variante ya existe: ${codigo}`);
-        }
-
-
-
         const [varRes] = await conn.query(
           `INSERT INTO productos
            (producto_padre_id, codigo_modelo, descripcion, categoria_id, modelo, marca)
@@ -507,9 +538,13 @@ crearProducto: async (req, res) => {
     res.json({ ok: true, productoId: productoPadreId });
 
   } catch (e) {
-    await conn.rollback();
-    console.error("❌ crearProducto:", e);
-    res.status(500).json({ error: "Error creando producto" });
+    try { await conn.rollback(); } catch (_) {}
+    console.error("❌ crearProducto:", e.code, e.sqlMessage || e.message);
+
+    const esValidacion = /ya existe|repetid|obligatorio/i.test(e.message);
+    res.status(esValidacion ? 409 : 500).json({
+      error: e.sqlMessage || e.message || "Error creando producto"
+    });
   } finally {
     conn.release();
   }
@@ -950,12 +985,15 @@ stockPorEmpresa: async (req, res) => {
 
   const [rows] = await pool.query(`
     SELECT
+      sp.empresa_id,
+      sp.almacen_id,
+      sp.fabricante_id,
       e.nombre AS empresa,
       a.nombre AS almacen,
       f.nombre AS fabricante,
       sp.cantidad,
-      sp.costo_promedio,           -- ✅ costo unitario
-      sp.valor_stock,             -- ✅ saldo total
+      sp.costo_promedio,
+      sp.valor_stock,
       sp.updated_at
     FROM stock_producto sp
     INNER JOIN empresas e ON e.id = sp.empresa_id

@@ -1,3 +1,4 @@
+process.env.TZ = "UTC";
 // backend/server.js
 require("dotenv").config();
 const express = require("express");
@@ -10,22 +11,13 @@ const { initDB } = require("./config/db");
 // RUTAS
 const pagosRoutes = require("./routes/pagos.routes");
 const authRoutes = require("./routes/auth.routes");
-const cursosRoutes = require("./routes/cursos.routes");
-const matriculasRoutes = require("./routes/matriculas.routes");
 const izipayRoutes = require("./routes/izipay.routes");
 const seccionesRoutes = require("./routes/secciones.routes");
-
 const facturasRoutes = require("./routes/facturas.routes");
-
 const dashboardRoutes = require("./routes/inventarioDashboard.routes");
-
-
-
 const comprasRoutes = require("./routes/compras.routes");
+const productosRoutes = require("./routes/productos.routes");
 const catalogosRoutes = require("./routes/catalogos.routes");
-
-
-
 
 
 const app = express();
@@ -78,8 +70,9 @@ app.use("/auth", authRoutes);
 app.use("/secciones", seccionesRoutes);
 
 app.use("/facturas", facturasRoutes);
-app.use("/matriculas", matriculasRoutes);
 
+
+app.use("/api/dashboard", dashboardRoutes);
 
 
 // ⚠ REGISTRAR RUTAS DE USUARIOS AQUÍ
@@ -99,29 +92,17 @@ app.use("/secretaria", require("./routes/secretaria.routes"));
 // registrar rutas docentes (colócalo junto a las otras `app.use(...)`)
 app.use("/docentes", require("./routes/docentes.routes"));
 
-
 app.use("/api/logistica", require("./routes/logistica.routes"));
 app.use("/api/contabilidad", require("./routes/contabilidad.routes"));
 
-
-
-
-app.use("/api/dashboard", dashboardRoutes);
-
-
+app.use("/api/productos", productosRoutes); // NO ELIMINAR, ES DEL INVENTARIO
 
 app.use("/api/categorias", require("./routes/categorias.routes"));
 app.use("/api/atributos", require("./routes/atributos.routes"));
 
 
-
-
 app.use("/api/compras", comprasRoutes);
 app.use("/api", catalogosRoutes);
-
-
-
-
 
 
 

@@ -632,11 +632,15 @@ listarMovimientosTodosContabilidad: async (req, res) => {
         mi.cantidad,
         mi.cantidad_solicitada,
         mi.precio,
+        mi.costo_anterior,
+        mi.stock_resultante,
+        mi.costo_promedio_resultante,
+        mi.valor_stock_resultante,
         mi.estado,
         mi.created_at AS fecha_creacion,
         mi.fecha_validacion_logistica,
 
-        p.codigo AS producto_codigo,
+        COALESCE(p.codigo, pp.codigo) AS producto_codigo,
         p.codigo_modelo,
         p.descripcion AS producto_descripcion,
         e.nombre AS empresa,
@@ -644,6 +648,15 @@ listarMovimientosTodosContabilidad: async (req, res) => {
         f.nombre AS fabricante,
 
         mi.observaciones AS observaciones_compras,
+
+        (
+          SELECT vm.observaciones
+          FROM validaciones_movimiento vm
+          WHERE vm.movimiento_id = mi.id
+            AND vm.rol = 'LOGISTICA'
+          ORDER BY vm.created_at DESC
+          LIMIT 1
+        ) AS observaciones_logistica,
 
         (
           SELECT CONCAT(IFNULL(mrm.nombre, ''), ' - ', IFNULL(vm.observaciones, ''))
@@ -667,6 +680,7 @@ listarMovimientosTodosContabilidad: async (req, res) => {
 
       FROM movimientos_inventario mi
       INNER JOIN productos p ON p.id = mi.producto_id
+      LEFT JOIN productos pp ON pp.id = p.producto_padre_id
       INNER JOIN empresas e ON e.id = mi.empresa_id
       LEFT JOIN almacenes a ON a.id = mi.almacen_id
       LEFT JOIN fabricantes f ON f.id = mi.fabricante_id
@@ -859,21 +873,36 @@ listarMovimientosPorProducto: async (req, res) => {
         mi.cantidad,
         mi.cantidad_solicitada,
         mi.precio,
+        mi.costo_anterior,
+        mi.stock_resultante,
+        mi.costo_promedio_resultante,
+        mi.valor_stock_resultante,
         mi.estado,
         mi.created_at AS fecha_creacion,
         mi.fecha_validacion_logistica,
-        mi.cantidad_real, 
+        mi.cantidad_real,
         mi.motivo_contabilidad,                        -- 🔥 AGREGADO
         mi.observaciones_contabilidad,         -- 🔥 AGREGADO
 
-        p.codigo AS codigo_producto,
+        COALESCE(p.codigo, pp.codigo) AS codigo_producto,
+        COALESCE(p.codigo, pp.codigo) AS producto_codigo,
         p.codigo_modelo,
         p.descripcion AS producto,
+        p.descripcion AS producto_descripcion,
         e.nombre AS empresa,
         a.nombre AS almacen,
         f.nombre AS fabricante,
 
         mi.observaciones AS observaciones_compras,
+
+        (
+          SELECT vm.observaciones
+          FROM validaciones_movimiento vm
+          WHERE vm.movimiento_id = mi.id
+            AND vm.rol = 'LOGISTICA'
+          ORDER BY vm.created_at DESC
+          LIMIT 1
+        ) AS observaciones_logistica,
 
         (
           SELECT CONCAT(IFNULL(mrm.nombre, ''), ' - ', IFNULL(vm.observaciones, ''))
@@ -910,6 +939,7 @@ listarMovimientosPorProducto: async (req, res) => {
 
       FROM movimientos_inventario mi
       INNER JOIN productos p ON p.id = mi.producto_id
+      LEFT JOIN productos pp ON pp.id = p.producto_padre_id
       INNER JOIN empresas e ON e.id = mi.empresa_id
       LEFT JOIN almacenes a ON a.id = mi.almacen_id
       LEFT JOIN fabricantes f ON f.id = mi.fabricante_id
@@ -953,6 +983,8 @@ listarMovimientosPorProducto: async (req, res) => {
       sp.fabricante_id,
       f.nombre AS fabricante,
       sp.cantidad,
+      sp.costo_promedio,
+      sp.valor_stock,
       sp.updated_at
     FROM stock_producto sp
     INNER JOIN empresas e ON e.id = sp.empresa_id
@@ -2213,17 +2245,19 @@ guardarGeneralMovimiento: async (req, res) => {
       [movimientoId]
     );
 
+    const rawImgs = imagenes[0].imagenes;
+    const listaImagenes =
+      typeof rawImgs === "string" ? JSON.parse(rawImgs) : rawImgs || [];
+
     res.json({
       ok: true,
-      imagenes: imagenes[0].imagenes
-        ? JSON.parse(imagenes[0].imagenes)
-        : [],
+      imagenes: listaImagenes,
       usuario_contabilidad: movActualizado.usuario_contabilidad,
       fecha_validacion_contabilidad: movActualizado.fecha_validacion_contabilidad
     });
 
   } catch (error) {
-    await conn.rollback();
+    try { await conn.rollback(); } catch (_) {}
     console.error("❌ guardarGeneralMovimiento:", error);
     res.status(400).json({ error: error.message });
   } finally {
