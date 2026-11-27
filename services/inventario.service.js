@@ -55,8 +55,32 @@ async function calcularCostoYStock(conn, {
     }
 
 
-    // 🧪 DEBUG RESULTADO DEL ÚLTIMO MOVIMIENTO
-  console.log("ULTIMO MOVIMIENTO ENCONTRADO:", ultimo);
+    // 🔥 FALLBACK 2: si no hay kardex, usar stock_producto como saldo base
+    if (!ultimo) {
+      const [[sp]] = await conn.query(
+        `SELECT cantidad, costo_promedio, valor_stock
+         FROM stock_producto
+         WHERE producto_id = ?
+           AND empresa_id = ?
+           AND almacen_id = ?
+           AND (fabricante_id <=> ?)
+         LIMIT 1`,
+        [producto_id, empresa_id, almacen_id, fabricante_id]
+      );
+
+      if (sp) {
+        console.log("⚠️ SIN KARDEX: usando stock_producto como saldo base");
+        ultimo = {
+          stock_resultante: sp.cantidad,
+          costo_promedio_resultante: sp.costo_promedio,
+          valor_stock_resultante:
+            sp.valor_stock ??
+            Number(sp.cantidad) * Number(sp.costo_promedio || 0),
+        };
+      }
+    }
+
+    console.log("ULTIMO MOVIMIENTO ENCONTRADO:", ultimo);
 
 
   let stock_actual = Number(ultimo?.stock_resultante) || 0;

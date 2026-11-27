@@ -33,6 +33,20 @@ router.post(
   ctrl.rechazarMovimiento
 );
 
+router.post(
+  "/movimientos/:movimientoId/derivar-compras",
+  rolMiddleware("ADMIN_LOGISTICA"),
+  ctrl.derivarACompras
+);
+
+router.post(
+  "/movimientos/:movimientoId/corregir-contabilidad",
+  rolMiddleware("ADMIN_LOGISTICA"),
+  upload.array("imagenes", 2),
+  ctrl.corregirMovimientoContabilidad
+);
+
+
 //PARA TODOSS
 
 router.get(
@@ -92,6 +106,12 @@ router.post(
   ctrl.rechazarCambioAlmacen
 );
 
+router.post(
+  "/cambios-almacen/:id/reabrir",
+  rolMiddleware("ADMIN_LOGISTICA"),
+  ctrl.reabrirCambioAlmacen
+);
+
 
 router.post(
   "/cambios-almacen/:id/validar-con-edicion",
@@ -118,6 +138,12 @@ router.get(
   "/fabricantes",
   rolMiddleware("ADMIN_LOGISTICA"),
   ctrl.listarFabricantes
+);
+
+router.get(
+  "/ops-stock",
+  rolMiddleware("ADMIN_LOGISTICA"),
+  ctrl.listarOpsStock
 );
 
 

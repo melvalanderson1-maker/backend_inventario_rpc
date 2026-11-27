@@ -520,9 +520,9 @@ rechazarMovimientoContabilidad: async (req, res) => {
 
     const mov = rows[0];
 
-    // ✅ 2. Validar cantidad_real
-    if (!mov.cantidad_real || mov.cantidad_real <= 0) {
-      return res.status(400).json({ error: "Debe guardar cantidad real antes de rechazar" });
+    // ✅ 2. Solo se puede rechazar lo que Logística ya validó
+    if (mov.estado !== "VALIDADO_LOGISTICA") {
+      return res.status(400).json({ error: "Este movimiento no está pendiente de contabilidad" });
     }
 
     // ✅ 3. Actualizar
@@ -531,6 +531,7 @@ rechazarMovimientoContabilidad: async (req, res) => {
       UPDATE movimientos_inventario
       SET
         estado = 'RECHAZADO_CONTABILIDAD',
+        devuelto_a = 'LOGISTICA',
         usuario_contabilidad_id = ?,
         fecha_validacion_contabilidad = NOW(),
         motivo_contabilidad = ?
@@ -2142,7 +2143,7 @@ guardarGeneralMovimiento: async (req, res) => {
 
     const { movimientoId } = req.params;
     const usuarioId = req.user.id;
-    const { cantidad_real, observaciones_contabilidad } = req.body;
+    const { cantidad_real, observaciones_contabilidad, validar } = req.body;
 
     if (!cantidad_real || Number(cantidad_real) <= 0) {
       throw new Error("Cantidad real inválida");
@@ -2160,8 +2161,10 @@ guardarGeneralMovimiento: async (req, res) => {
 
     if (!mov) throw new Error("Movimiento no encontrado");
 
-    // 🔥 VALIDACIÓN ANTI DOBLE GUARDADO
-    if (mov.usuario_contabilidad_id) {
+    if (!["VALIDADO_LOGISTICA", "RECHAZADO_CONTABILIDAD"].includes(mov.estado)) {
+      throw new Error("Este movimiento ya fue procesado");
+    }
+    if (mov.usuario_contabilidad_id && mov.estado !== "RECHAZADO_CONTABILIDAD") {
       throw new Error("Movimiento ya fue validado por contabilidad");
     }
 
@@ -2215,6 +2218,20 @@ guardarGeneralMovimiento: async (req, res) => {
       ]
     );
 
+        // ✅ GUARDAR Y VALIDAR EN UN SOLO PASO
+    if (validar === "1" || validar === "true" || validar === true) {
+      await conn.query(
+        `UPDATE movimientos_inventario SET estado = 'APROBADO_FINAL', devuelto_a = NULL WHERE id = ?`,
+        [movimientoId]
+      );
+
+      await conn.query(
+        `INSERT INTO validaciones_movimiento
+         (movimiento_id, rol, usuario_id, accion, observaciones, created_at)
+         VALUES (?, 'CONTABILIDAD', ?, 'VALIDADO', ?, NOW())`,
+        [movimientoId, usuarioId, observaciones_contabilidad.trim()]
+      );
+    }
     await conn.commit();
 
     // 🔥 TRAER DATOS ACTUALIZADOS

@@ -61,24 +61,17 @@ router.get("/stock-por-producto/:productoId", controller.listarStockPorProducto)
 router.get("/precio-stock", controller.obtenerPrecioPorStock);
 
 
-
-
 router.get("/productos/existe-codigo/:codigo", controller.existeCodigoProducto);
 router.get("/productos/existe-codigo-variante/:codigo", controller.existeCodigoVariante);
 
 //PARA EDITAR PRODUCTOS
 router.get("/productos/existe-codigoparaEditar/:codigo", controller.existeCodigoProductoparaEditar);
 
-
-
-
 router.get("/motivos-movimiento", controller.listarMotivosMovimiento);
 
 
 router.get("/modelos", controller.listarModelos);
 router.get("/marcas", controller.listarMarcas);
-
-
 
 
 //ROUTES PARA MODULO MOVIMIENTOS GENERALES
@@ -102,10 +95,11 @@ router.get("/movimientos/:id/ultima-observacion", controller.getUltimaObservacio
 router.get("/movimientos/:id/detalle", controller.detalleMovimiento);
 
 
-
-
 router.put("/movimientos/:id", controller.editarMovimientoCompras);
 router.post("/movimientos/:id/reenviar", controller.reenviarMovimientoCompras);
+router.post("/movimientos/:id/corregir", controller.corregirMovimientoCompras);
+router.get("/almacenes-para-movimiento", controller.listarAlmacenesParaMovimientoCompras);
+router.get("/validar-stock-disponible", controller.validarStockDisponibleCompras);
 
 router.get("/movimientos/:id", controller.getMovimientoById);
 
@@ -136,8 +130,6 @@ router.post(
   controller.confirmarEliminacionProducto
 );
 
-
-
 router.get("/debug-fechas", async (req, res) => {
   const { initDB } = require("../config/db");
   const pool = await initDB();
@@ -157,7 +149,5 @@ router.get("/debug-fechas", async (req, res) => {
   `);
   res.json(rows);
 });
-
-
 
 module.exports = router;

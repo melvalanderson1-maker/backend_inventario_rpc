@@ -478,8 +478,66 @@ validarMovimiento: async (req, res) => {
     );
 
     if (!mov) throw new Error("Movimiento no encontrado");
-    if (mov.estado !== "PENDIENTE_LOGISTICA") {
+    if (!["PENDIENTE_LOGISTICA", "RECHAZADO_LOGISTICA", "RECHAZADO_CONTABILIDAD"].includes(mov.estado)) {
       throw new Error("Este movimiento ya fue procesado");
+    }
+
+    // ===================================================
+    // ✏️ CORRECCIÓN DE RECHAZO DE CONTABILIDAD (NO TOCA STOCK)
+    // ===================================================
+    if (mov.estado === "RECHAZADO_CONTABILIDAD") {
+      if (mov.devuelto_a === "COMPRAS") {
+        throw new Error("Este movimiento fue derivado a compras");
+      }
+      if (!observaciones || !observaciones.trim()) {
+        throw new Error("Debe explicar qué se corrigió");
+      }
+      if (!req.files || req.files.length === 0) {
+        throw new Error("Debe adjuntar al menos una imagen de evidencia");
+      }
+
+      await conn.query(
+        `UPDATE movimientos_inventario
+         SET numero_orden = ?,
+             op_vinculada = ?,
+             estado = 'VALIDADO_LOGISTICA',
+             devuelto_a = NULL,
+             usuario_logistica_id = ?,
+             fecha_validacion_logistica = UTC_TIMESTAMP(),
+             usuario_contabilidad_id = NULL,
+             fecha_validacion_contabilidad = NULL,
+             updated_at = NOW()
+         WHERE id = ?`,
+        [
+          numero_orden || mov.numero_orden || null,
+          op_vinculada || mov.op_vinculada || null,
+          usuarioId,
+          movimientoId,
+        ]
+      );
+
+      for (const file of req.files) {
+        const uploaded = await uploadImage(
+          file.buffer,
+          `movimientos/${movimientoId}-${Date.now()}`
+        );
+        await conn.query(
+          `INSERT INTO imagenes
+           (movimiento_id, tipo, ruta, storage_key, storage_provider)
+           VALUES (?, 'almacen', ?, ?, ?)`,
+          [movimientoId, uploaded.url, uploaded.storage_key, uploaded.storage_provider]
+        );
+      }
+
+      await conn.query(
+        `INSERT INTO validaciones_movimiento
+         (movimiento_id, rol, usuario_id, accion, observaciones)
+         VALUES (?, 'LOGISTICA', ?, 'CORREGIDO', ?)`,
+        [movimientoId, usuarioId, observaciones.trim()]
+      );
+
+      await conn.commit();
+      return res.json({ ok: true });
     }
 
     const tipo = mov.tipo_movimiento.toUpperCase();
@@ -716,16 +774,14 @@ validarMovimiento: async (req, res) => {
     // ===================================================
     // 📝 AUDITORÍA LOGÍSTICA
     // ===================================================
-    if (observaciones?.trim()) {
-      await conn.query(
-        `
-        INSERT INTO validaciones_movimiento
-        (movimiento_id, rol, usuario_id, accion, observaciones)
-        VALUES (?, 'LOGISTICA', ?, 'VALIDADO', ?)
-        `,
-        [movimientoId, usuarioId, observaciones.trim()]
-      );
-    }
+    await conn.query(
+      `
+      INSERT INTO validaciones_movimiento
+      (movimiento_id, rol, usuario_id, accion, observaciones)
+      VALUES (?, 'LOGISTICA', ?, 'VALIDADO', ?)
+      `,
+      [movimientoId, usuarioId, observaciones?.trim() || "Validado por logística"]
+    );
 
     // ===================================================
     // 🖼 IMAGEN (OPCIONAL)
@@ -874,6 +930,15 @@ listarMovimientosTodos: async (req, res) => {
         mi.empresa_id,
         mi.fabricante_id,
         mi.almacen_id,
+        mi.numero_orden,
+        mi.devuelto_a,
+        mi.cantidad_real,
+        mi.motivo_contabilidad,
+        (
+          SELECT CONCAT_WS(' ', uc.nombre, uc.apellido_paterno, uc.apellido_materno)
+          FROM usuarios uc
+          WHERE uc.id = mi.usuario_contabilidad_id
+        ) AS usuario_contabilidad,
         mi.tipo_movimiento,
         mi.op_vinculada,
         mi.cantidad,
@@ -1234,12 +1299,11 @@ rechazarMovimiento: async (req, res) => {
         estado = 'RECHAZADO_LOGISTICA',
         usuario_logistica_id = ?,
         fecha_validacion_logistica = UTC_TIMESTAMP(),
-        observaciones = CONCAT(IFNULL(observaciones,''), '\n', ?),
         motivo_id = ?
       WHERE id = ?
         AND estado = 'PENDIENTE_LOGISTICA'
     `,
-      [usuarioId, observaciones, motivoId, movimientoId]
+      [usuarioId, motivoId, movimientoId]
     );
 
     if (!result.affectedRows) {
@@ -1278,6 +1342,15 @@ listarMovimientosPorProducto: async (req, res) => {
         mi.empresa_id,
         mi.fabricante_id,
         mi.almacen_id,
+        mi.numero_orden,
+        mi.devuelto_a,
+        mi.cantidad_real,
+        mi.motivo_contabilidad,
+        (
+          SELECT CONCAT_WS(' ', uc.nombre, uc.apellido_paterno, uc.apellido_materno)
+          FROM usuarios uc
+          WHERE uc.id = mi.usuario_contabilidad_id
+        ) AS usuario_contabilidad,
         mi.tipo_movimiento,
         mi.op_vinculada,
         mi.cantidad,
@@ -1805,9 +1878,9 @@ validarCambioAlmacenConEdicion: async (req, res) => {
       fabricante_destino_id,
       cantidad,
       observaciones,
+      op_vinculada,
     } = req.body;
 
-    // 🔹 convertir a Number
     const cant = Number(cantidad);
     const almacenDestinoId = Number(almacen_destino_id);
 
@@ -1825,7 +1898,8 @@ validarCambioAlmacenConEdicion: async (req, res) => {
       [id]
     );
     if (!cambio) throw new Error("Cambio no encontrado");
-    if (cambio.estado !== "PENDIENTE_SALIDA") throw new Error("Este cambio ya fue procesado");
+    if (!["PENDIENTE_SALIDA", "RECHAZADO"].includes(cambio.estado))
+      throw new Error("Este cambio ya fue procesado");
 
     const {
       producto_id,
@@ -1834,7 +1908,6 @@ validarCambioAlmacenConEdicion: async (req, res) => {
       almacen_origen_id,
     } = cambio;
 
-    // usar valores por defecto si no se envió
     const empresaDestinoId = empresa_destino_id
       ? Number(empresa_destino_id)
       : cambio.empresa_destino_id
@@ -1864,7 +1937,8 @@ validarCambioAlmacenConEdicion: async (req, res) => {
       [producto_id, empresa_origen_id, almacen_origen_id, fabricante_origen_id, fabricante_origen_id]
     );
     if (!stockOrigen) throw new Error("No existe stock en almacén origen");
-    if (cant > stockOrigen.cantidad) throw new Error(`Stock insuficiente. Disponible: ${stockOrigen.cantidad}`);
+    if (cant > stockOrigen.cantidad)
+      throw new Error(`Stock insuficiente. Disponible: ${stockOrigen.cantidad}`);
 
     // 🔒 STOCK DESTINO
     const [[stockDestino]] = await conn.query(
@@ -1883,20 +1957,38 @@ validarCambioAlmacenConEdicion: async (req, res) => {
       [producto_id, empresaDestinoId, almacenDestinoId, fabricanteDestinoId, fabricanteDestinoId]
     );
 
-    // ============================================
-    // 🔥 1. SALIDA DESDE ORIGEN (KARDEX REAL)
-    // ============================================
+    // 🔖 OP: la elegida en el formulario; si no viene, la(s) OP del stock de origen
+    let opVinculada = op_vinculada?.toString().trim() || null;
+
+    if (!opVinculada) {
+      const [[opRow]] = await conn.query(
+        `
+        SELECT GROUP_CONCAT(DISTINCT op_vinculada ORDER BY op_vinculada SEPARATOR ', ') AS ops
+        FROM movimientos_inventario
+        WHERE producto_id = ?
+          AND empresa_id = ?
+          AND almacen_id = ?
+          AND (fabricante_id <=> ?)
+          AND estado IN ('VALIDADO_LOGISTICA', 'PENDIENTE_CONTABILIDAD', 'APROBADO_FINAL')
+          AND op_vinculada IS NOT NULL
+          AND op_vinculada <> ''
+        `,
+        [producto_id, empresa_origen_id, almacen_origen_id, fabricante_origen_id]
+      );
+      opVinculada = opRow?.ops || null;
+    }
+
+    // 🔥 1. SALIDA DESDE ORIGEN
     const salida = await calcularCostoYStock(conn, {
       producto_id,
       empresa_id: empresa_origen_id,
       almacen_id: almacen_origen_id,
       fabricante_id: fabricante_origen_id,
       cantidad: cant,
-      tipo: "salida"
+      tipo: "salida",
     });
 
-    // 🔥 INSERT MOVIMIENTO SALIDA
-    await conn.query(
+    const [rSalida] = await conn.query(
       `INSERT INTO movimientos_inventario (
         producto_id,
         empresa_id,
@@ -1912,8 +2004,12 @@ validarCambioAlmacenConEdicion: async (req, res) => {
         estado,
         usuario_creador_id,
         requiere_logistica,
-        requiere_contabilidad
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        requiere_contabilidad,
+        usuario_logistica_id,
+        op_vinculada,
+        cantidad_real,
+        fecha_validacion_logistica
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())`,
       [
         producto_id,
         empresa_origen_id,
@@ -1922,32 +2018,32 @@ validarCambioAlmacenConEdicion: async (req, res) => {
         "salida",
         cant,
         cant,
-        salida.costo_anterior, // ✅ CORRECTO // ✅ USAR COSTO PROMEDIO
+        salida.costo_anterior,
         salida.nuevo_stock,
         salida.nuevo_costo,
         salida.nuevo_valor,
         "VALIDADO_LOGISTICA",
         usuarioId,
         0,
-        1
+        1,
+        usuarioId,
+        opVinculada,
+        cant,
       ]
     );
 
-    // ============================================
     // 🔥 2. ENTRADA EN DESTINO (MISMO COSTO)
-    // ============================================
     const entrada = await calcularCostoYStock(conn, {
       producto_id,
       empresa_id: empresaDestinoId,
       almacen_id: almacenDestinoId,
       fabricante_id: fabricanteDestinoId,
       cantidad: cant,
-      precio: salida.costo_anterior, // 🔥 CLAVE
-      tipo: "entrada"
+      precio: salida.costo_anterior,
+      tipo: "entrada",
     });
 
-    // 🔥 INSERT MOVIMIENTO ENTRADA
-    await conn.query(
+    const [rEntrada] = await conn.query(
       `INSERT INTO movimientos_inventario (
         producto_id,
         empresa_id,
@@ -1963,8 +2059,12 @@ validarCambioAlmacenConEdicion: async (req, res) => {
         estado,
         usuario_creador_id,
         requiere_logistica,
-        requiere_contabilidad
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        requiere_contabilidad,
+        usuario_logistica_id,
+        op_vinculada,
+        cantidad_real,
+        fecha_validacion_logistica
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP())`,
       [
         producto_id,
         empresaDestinoId,
@@ -1973,22 +2073,33 @@ validarCambioAlmacenConEdicion: async (req, res) => {
         "entrada",
         cant,
         cant,
-        salida.costo_anterior, // 🔥 MISMO COSTO
+        salida.costo_anterior,
         entrada.nuevo_stock,
         entrada.nuevo_costo,
         entrada.nuevo_valor,
         "VALIDADO_LOGISTICA",
         usuarioId,
         0,
-        1
+        1,
+        usuarioId,
+        opVinculada,
+        cant,
       ]
     );
 
-    // ============================================
-    // 🔥 3. ACTUALIZAR STOCK_PRODUCTO (REFLEJO)
-    // ============================================
+    // 📝 VALIDACIÓN DE LOGÍSTICA PARA LOS DOS MOVIMIENTOS (usuario y observación)
+    const obsCambio =
+      `Cambio de almacén #${id}` + (observaciones?.trim() ? ` - ${observaciones.trim()}` : "");
 
-    // ORIGEN
+    await conn.query(
+      `INSERT INTO validaciones_movimiento
+       (movimiento_id, rol, usuario_id, accion, observaciones)
+       VALUES (?, 'LOGISTICA', ?, 'VALIDADO', ?),
+              (?, 'LOGISTICA', ?, 'VALIDADO', ?)`,
+      [rSalida.insertId, usuarioId, obsCambio, rEntrada.insertId, usuarioId, obsCambio]
+    );
+
+    // 🔥 3. ACTUALIZAR STOCK_PRODUCTO
     await conn.query(
       `UPDATE stock_producto 
       SET cantidad = ?, costo_promedio = ?, valor_stock = ?
@@ -1996,7 +2107,6 @@ validarCambioAlmacenConEdicion: async (req, res) => {
       [salida.nuevo_stock, salida.nuevo_costo, salida.nuevo_valor, stockOrigen.id]
     );
 
-    // DESTINO
     if (stockDestino) {
       await conn.query(
         `UPDATE stock_producto 
@@ -2016,7 +2126,7 @@ validarCambioAlmacenConEdicion: async (req, res) => {
           fabricanteDestinoId,
           entrada.nuevo_stock,
           entrada.nuevo_costo,
-          entrada.nuevo_valor
+          entrada.nuevo_valor,
         ]
       );
     }
@@ -2029,7 +2139,7 @@ validarCambioAlmacenConEdicion: async (req, res) => {
       [empresaDestinoId, fabricanteDestinoId, almacenDestinoId, cant, observaciones || null, id]
     );
 
-    // 📝 AUDITORÍA
+    // 📝 AUDITORÍA DEL CAMBIO
     await conn.query(
       `INSERT INTO validaciones_cambios_almacen (cambio_id, usuario_id, accion, observaciones)
        VALUES (?, ?, 'VALIDADO', ?)`,
@@ -2070,8 +2180,8 @@ validarCambioAlmacen: async (req, res) => {
     );
 
     if (!cambio) throw new Error("Cambio no encontrado");
-    if (cambio.estado !== "PENDIENTE_SALIDA")
-      throw new Error("Este cambio ya fue procesado");
+    if (!["PENDIENTE_SALIDA", "RECHAZADO"].includes(cambio.estado))
+  throw new Error("Este cambio ya fue procesado");
 
     const {
       producto_id,
@@ -2252,6 +2362,84 @@ validarCambioAlmacen: async (req, res) => {
     }
   },
 
+    // =====================================================
+  // 🔄 REABRIR CAMBIO DE ALMACÉN (RECHAZADO → PENDIENTE_SALIDA)
+  // =====================================================
+  reabrirCambioAlmacen: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { observaciones } = req.body;
+      const usuarioId = req.user.id;
+
+      if (!observaciones?.trim()) {
+        return res.status(400).json({ error: "Debe indicar el motivo de la reapertura" });
+      }
+
+      const [r] = await pool.query(
+        `
+        UPDATE cambios_almacen
+        SET estado = 'PENDIENTE_SALIDA'
+        WHERE id = ?
+          AND estado = 'RECHAZADO'
+        `,
+        [id]
+      );
+
+      if (!r.affectedRows) {
+        return res.status(400).json({ error: "Solo se pueden reabrir cambios rechazados" });
+      }
+
+      await pool.query(
+        `
+        INSERT INTO validaciones_cambios_almacen
+        (cambio_id, usuario_id, accion, observaciones)
+        VALUES (?, ?, 'REABIERTO', ?)
+        `,
+        [id, usuarioId, observaciones.trim()]
+      );
+
+      res.json({ ok: true });
+    } catch (error) {
+      console.error("❌ reabrirCambioAlmacen:", error);
+      res.status(500).json({ error: "Error reabriendo cambio de almacén" });
+    }
+  },
+
+    // =====================================================
+  // 🔖 OPs DEL STOCK DE ORIGEN (para elegir en el cambio de almacén)
+  // =====================================================
+  listarOpsStock: async (req, res) => {
+    try {
+      const { productoId, empresaId, almacenId } = req.query;
+      let { fabricanteId } = req.query;
+      if (!fabricanteId || fabricanteId === "null") fabricanteId = null;
+
+      const [rows] = await pool.query(
+        `
+        SELECT
+          op_vinculada AS op,
+          MAX(COALESCE(fecha_validacion_logistica, created_at)) AS ultima_fecha
+        FROM movimientos_inventario
+        WHERE producto_id = ?
+          AND empresa_id = ?
+          AND almacen_id = ?
+          AND (fabricante_id <=> ?)
+          AND estado IN ('VALIDADO_LOGISTICA', 'PENDIENTE_CONTABILIDAD', 'APROBADO_FINAL')
+          AND op_vinculada IS NOT NULL
+          AND op_vinculada <> ''
+        GROUP BY op_vinculada
+        ORDER BY ultima_fecha DESC
+        `,
+        [productoId, empresaId, almacenId, fabricanteId]
+      );
+
+      res.json(rows);
+    } catch (error) {
+      console.error("❌ listarOpsStock:", error);
+      res.status(500).json({ error: "Error listando OPs del stock" });
+    }
+  },
+
   // =====================================================
   // 🏢 LISTAR EMPRESAS
   // =====================================================
@@ -2296,4 +2484,112 @@ validarCambioAlmacen: async (req, res) => {
       res.status(500).json({ error: "Error listando fabricantes" });
     }
   },
+
+  derivarACompras: async (req, res) => {
+  try {
+    const { movimientoId } = req.params;
+    const texto = (req.body.observaciones || "").trim();
+    if (!texto) return res.status(400).json({ error: "Indique por qué corresponde a Compras" });
+
+    const [r] = await pool.query(
+      `UPDATE movimientos_inventario SET devuelto_a = 'COMPRAS'
+       WHERE id = ? AND estado = 'RECHAZADO_CONTABILIDAD'
+         AND (devuelto_a = 'LOGISTICA' OR devuelto_a IS NULL)`,
+      [movimientoId]
+    );
+    if (!r.affectedRows) return res.status(400).json({ error: "Movimiento no válido para derivar" });
+
+    await pool.query(
+      `INSERT INTO validaciones_movimiento (movimiento_id, rol, usuario_id, accion, observaciones)
+       VALUES (?, 'LOGISTICA', ?, 'DERIVADO', ?)`,
+      [movimientoId, req.user.id, texto]
+    );
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+},
+
+  // =====================================================
+  // ✏️ CORREGIR MOVIMIENTO RECHAZADO POR CONTABILIDAD (LOGÍSTICA)
+  //    RECHAZADO_CONTABILIDAD -> VALIDADO_LOGISTICA (NO toca stock)
+  // =====================================================
+  corregirMovimientoContabilidad: async (req, res) => {
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      const { movimientoId } = req.params;
+      const usuarioId = req.user.id;
+      const { numero_orden, op_vinculada, observaciones } = req.body;
+
+      if (!observaciones || !observaciones.trim()) {
+        throw new Error("Debe explicar qué se corrigió");
+      }
+
+      const [[mov]] = await conn.query(
+        `SELECT * FROM movimientos_inventario WHERE id = ? FOR UPDATE`,
+        [movimientoId]
+      );
+
+      if (!mov) throw new Error("Movimiento no encontrado");
+      if (mov.estado !== "RECHAZADO_CONTABILIDAD")
+        throw new Error("Solo se pueden corregir movimientos rechazados por contabilidad");
+      if (mov.devuelto_a === "COMPRAS")
+        throw new Error("Este movimiento fue derivado a compras");
+
+      await conn.query(
+        `UPDATE movimientos_inventario
+         SET numero_orden = ?,
+             op_vinculada = ?,
+             estado = 'VALIDADO_LOGISTICA',
+             devuelto_a = NULL,
+             usuario_logistica_id = ?,
+             fecha_validacion_logistica = UTC_TIMESTAMP(),
+             usuario_contabilidad_id = NULL,
+             fecha_validacion_contabilidad = NULL,
+             updated_at = NOW()
+         WHERE id = ?`,
+        [
+          (numero_orden && numero_orden.trim()) || mov.numero_orden || null,
+          (op_vinculada && op_vinculada.trim()) || mov.op_vinculada || null,
+          usuarioId,
+          movimientoId,
+        ]
+      );
+
+      // Evidencias nuevas (opcionales)
+      if (req.files && req.files.length > 0) {
+        for (const file of req.files) {
+          const uploaded = await uploadImage(
+            file.buffer,
+            `movimientos/${movimientoId}-${Date.now()}`
+          );
+          await conn.query(
+            `INSERT INTO imagenes
+             (movimiento_id, tipo, ruta, storage_key, storage_provider)
+             VALUES (?, 'almacen', ?, ?, ?)`,
+            [movimientoId, uploaded.url, uploaded.storage_key, uploaded.storage_provider]
+          );
+        }
+      }
+
+      await conn.query(
+        `INSERT INTO validaciones_movimiento
+         (movimiento_id, rol, usuario_id, accion, observaciones)
+         VALUES (?, 'LOGISTICA', ?, 'CORREGIDO', ?)`,
+        [movimientoId, usuarioId, observaciones.trim()]
+      );
+
+      await conn.commit();
+      res.json({ ok: true });
+    } catch (error) {
+      await conn.rollback();
+      console.error("❌ corregirMovimientoContabilidad:", error);
+      res.status(400).json({ error: error.message });
+    } finally {
+      conn.release();
+    }
+  },
+
 };

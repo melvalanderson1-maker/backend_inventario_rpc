@@ -56,9 +56,7 @@ AND ml.almacen_id=sp.almacen_id
 AND (
   (ml.fabricante_id IS NULL AND sp.fabricante_id IS NULL)
   OR ml.fabricante_id=sp.fabricante_id
-)
-
-)
+))
 
 SELECT
 
@@ -88,10 +86,10 @@ COALESCE(lv.ultima_salida_lote,lv.ultimo_movimiento_lote)
 
 CASE
 WHEN DATEDIFF(CURDATE(),COALESCE(lv.ultima_salida_lote,lv.ultimo_movimiento_lote))>90
-THEN '🔴 INVENTARIO INMOVILIZADO'
+THEN 'INVENTARIO INMOVILIZADO'
 WHEN DATEDIFF(CURDATE(),COALESCE(lv.ultima_salida_lote,lv.ultimo_movimiento_lote))>30
-THEN '🟡 ROTACION LENTA'
-ELSE '🟢 ROTACION NORMAL'
+THEN 'ROTACION LENTA'
+ELSE 'ROTACION NORMAL'
 END estado_rotacion,
 
 SUM(lv.stock_lote) OVER(PARTITION BY lv.producto_id) stock_total_producto,
@@ -168,9 +166,6 @@ const getFechaFiltro = (req) => {
   return { inicio, fin };
 };
 
-
-
-
 const queryValorPorFecha = `
 SELECT 
   ROUND(SUM(t.stock * t.costo), 2) AS total
@@ -242,7 +237,6 @@ function getPagination(req) {
   return { page, size, offset };
 }
 
-
 function addPagination(query, req) {
   const page = Number(req.query.page || 0);
   const size = Number(req.query.size || 10);
@@ -251,7 +245,6 @@ function addPagination(query, req) {
 
   return `${query} LIMIT ${size} OFFSET ${offset}`;
 }
-
 
 function joinImagenProducto() {
   return `
@@ -270,10 +263,9 @@ function joinImagenProducto() {
   `;
 }
 
-
 /* =====================================================
-s
-KPI===================================================== */
+KPI
+===================================================== */
 exports.getKPIs = async (req, res) => {
   try {
 
@@ -392,10 +384,7 @@ exports.getKPIs = async (req, res) => {
         WHERE rn = 1 AND stock_resultante > 0
       `, [hoy]),
 
-
-
-
-      pool.query(`
+    pool.query(`
         SELECT COUNT(*) total
         FROM (
           SELECT 
@@ -419,10 +408,6 @@ exports.getKPIs = async (req, res) => {
             AND ultima_fecha < DATE_SUB(CURDATE(), INTERVAL 90 DAY)
         ) t
       `)
-
-
-
-
     ]);
 
     res.json({
@@ -472,53 +457,34 @@ exports.getMovimientosProducto = async (req, res) => {
   }
 };
 
-
-
-
-
-
-
-
 /* =====================================================
 RESUMEN POR CATEGORIA
 ===================================================== */
 
-exports.getCategoriasResumen = async (req,res)=>{
+exports.getCategoriasResumen = async (req, res) => {
+  try {
 
-try{
+    const [rows] = await pool.query(`
+      SELECT
+        c.id AS categoria_id,
+        c.nombre AS categoria,
+        COALESCE(SUM(t.stock_lote), 0) AS stock_total,
+        ROUND(COALESCE(SUM(t.valor_lote), 0), 2) AS valor_total
+      FROM categorias c
+      LEFT JOIN (${BASE_QUERY}) t
+        ON t.categoria_id = c.id
+      WHERE c.id NOT IN (18, 33)
+      GROUP BY c.id, c.nombre
+      ORDER BY stock_total DESC, c.nombre ASC
+    `);
 
-const filteredQuery = buildFilteredQuery(req);
+    res.json(rows);
 
-const [rows] = await pool.query(`
-
-SELECT
-categoria_id,
-categoria,
-
-SUM(stock_lote) stock_total,
-
-ROUND(SUM(valor_lote),2) valor_total
-
-FROM (${filteredQuery}) t
-
-GROUP BY categoria_id,categoria
-
-ORDER BY stock_total DESC
-
-`);
-
-res.json(rows);
-
-}catch(err){
-
-console.error(err);
-res.status(500).json({error:"Error categorias resumen"});
-
-}
-
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Error categorias resumen" });
+  }
 };
-
-
 /* =====================================================
 TOP PRODUCTOS VALOR
 ===================================================== */
@@ -606,7 +572,8 @@ exports.getInventario = async (req, res) => {
   try {
 
     const { size, offset } = getPagination(req);
-    const { producto, tipo } = req.query;
+    const { producto, tipo, buscar } = req.query;
+    const buscarTxt = String(buscar || "").trim();
 
     const baseQuery = buildFilteredQuery(req);
 
@@ -615,6 +582,10 @@ exports.getInventario = async (req, res) => {
 
     if (producto) {
       conditions.push(`t.codigo_producto = ?`);
+    }
+
+    if (buscarTxt) {
+      conditions.push(`t.codigo_producto LIKE ?`);
     }
 
     let finalQuery = `
@@ -661,6 +632,10 @@ exports.getInventario = async (req, res) => {
       params.push(producto);
     }
 
+    if (buscarTxt) {
+      params.push(`%${buscarTxt}%`);
+    }
+
     params.push(size, offset);
 
     const [rows] = await pool.query(finalQuery, params);
@@ -673,9 +648,11 @@ exports.getInventario = async (req, res) => {
 
     const countParams = [];
 
-    if (producto) {
-      countQuery += ` WHERE t.codigo_producto = ?`;
-      countParams.push(producto);
+    if (producto) countParams.push(producto);
+    if (buscarTxt) countParams.push(`%${buscarTxt}%`);
+
+    if (conditions.length > 0) {
+      countQuery += ` WHERE ` + conditions.join(" AND ");
     }
 
     const [countRows] = await pool.query(countQuery, countParams);

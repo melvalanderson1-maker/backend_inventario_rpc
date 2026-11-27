@@ -19,10 +19,10 @@ const rolMiddleware = (rolesPermitidos) => (req, res, next) => {
   console.log("💡 ROLES PERMITIDOS:", roles);
   console.log("💡 ROL VALIDO:", rolValido);
 
-  if (!rolValido) {
-    console.log("❌ Acceso denegado");
-    return res.status(403).json({ message: "Rol no permitido" });
-  }
+if (req.user.rol === "ADMIN_MAX") return next(); // ADMIN_MAX pasa siempre
+if (!roles.includes(req.user.rol)) {
+  return res.status(403).json({ message: "Rol no permitido" });
+}
 
   // Rol permitido → continuar
   next();

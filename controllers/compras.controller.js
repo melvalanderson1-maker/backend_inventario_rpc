@@ -599,6 +599,12 @@ listarMovimientos: async (req, res) => {
     let sql = `
       SELECT
         mi.id,
+        mi.producto_id,
+        mi.empresa_id,
+        mi.fabricante_id,
+        mi.almacen_id,
+        mi.numero_orden,
+        mi.cantidad_solicitada,
         mi.tipo_movimiento,
         mi.op_vinculada,
         mi.cantidad,
@@ -615,6 +621,8 @@ listarMovimientos: async (req, res) => {
         mi.fecha_validacion_logistica,
 
         p.codigo AS codigo_producto,
+        p.codigo_modelo,
+        p.descripcion AS producto_descripcion,
         e.nombre AS empresa,
         a.nombre AS almacen,
         f.nombre AS fabricante,
@@ -957,11 +965,190 @@ reenviarMovimientoCompras: async (req, res) => {
   }
 },
 
+// =====================================================
+// ✏️ CORREGIR MOVIMIENTO RECHAZADO POR LOGÍSTICA (COMPRAS)
+//    RECHAZADO_LOGISTICA -> PENDIENTE_LOGISTICA (NO toca stock)
+// =====================================================
+corregirMovimientoCompras: async (req, res) => {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
 
+    const { id } = req.params;
+    const usuarioId = req.user.id;
+    let {
+      cantidad,
+      precio,
+      almacen_id,
+      almacen_nuevo,
+      numero_orden,
+      op_vinculada,
+      observaciones,
+    } = req.body;
 
+    const [[mov]] = await conn.query(
+      `SELECT * FROM movimientos_inventario WHERE id = ? FOR UPDATE`,
+      [id]
+    );
 
+    if (!mov) throw new Error("Movimiento no encontrado");
+    if (mov.estado !== "RECHAZADO_LOGISTICA")
+      throw new Error("Solo se pueden corregir movimientos rechazados por logística");
 
+    const esSalida = String(mov.tipo_movimiento || "").toLowerCase() === "salida";
 
+    // ---- cantidad
+    cantidad = Number(cantidad);
+    if (!cantidad || isNaN(cantidad) || cantidad <= 0)
+      throw new Error("Cantidad inválida");
+
+    // ---- precio (solo entradas / saldo inicial)
+    let precioFinal = mov.precio;
+    if (!esSalida && precio !== undefined && precio !== null && precio !== "") {
+      precioFinal = Number(precio);
+      if (isNaN(precioFinal) || precioFinal < 0) throw new Error("Precio inválido");
+      precioFinal = Number(precioFinal.toFixed(2));
+    }
+
+    // ---- almacén (en salidas no se puede cambiar)
+    let almacenFinal = mov.almacen_id;
+    if (!esSalida) {
+      if (almacen_nuevo && String(almacen_nuevo).trim()) {
+        almacenFinal = await getOrCreate(conn, "almacenes", String(almacen_nuevo).trim(), {
+          empresa_id: mov.empresa_id,
+        });
+      } else if (almacen_id) {
+        almacenFinal = Number(almacen_id);
+      }
+    }
+    if (!almacenFinal) throw new Error("Debe seleccionar o crear un almacén");
+
+    // ---- validación de stock si es salida
+    if (esSalida) {
+      const [[stock]] = await conn.query(
+        `SELECT cantidad FROM stock_producto
+         WHERE producto_id = ? AND empresa_id = ? AND almacen_id = ?
+           AND ((fabricante_id IS NULL AND ? IS NULL) OR fabricante_id = ?)
+         LIMIT 1`,
+        [mov.producto_id, mov.empresa_id, almacenFinal, mov.fabricante_id || null, mov.fabricante_id || null]
+      );
+      if (!stock) throw new Error("No existe stock para esta combinación empresa/almacén/fabricante");
+      if (cantidad > Number(stock.cantidad))
+        throw new Error(`Cantidad (${cantidad}) supera el stock disponible (${stock.cantidad})`);
+    }
+
+    // ---- UPDATE: corrige y devuelve a logística
+    const [r] = await conn.query(
+      `UPDATE movimientos_inventario
+       SET cantidad = ?,
+           cantidad_solicitada = ?,
+           precio = ?,
+           almacen_id = ?,
+           numero_orden = ?,
+           op_vinculada = ?,
+           observaciones = ?,
+           estado = 'PENDIENTE_LOGISTICA',
+           usuario_logistica_id = NULL,
+           fecha_validacion_logistica = NULL,
+           motivo_id = NULL,
+           updated_at = NOW()
+       WHERE id = ? AND estado = 'RECHAZADO_LOGISTICA'`,
+      [
+        cantidad,
+        cantidad,
+        precioFinal,
+        almacenFinal,
+        (numero_orden && String(numero_orden).trim()) || mov.numero_orden || null,
+        (op_vinculada && String(op_vinculada).trim()) || mov.op_vinculada || null,
+        (observaciones && String(observaciones).trim()) || mov.observaciones || null,
+        id,
+      ]
+    );
+    if (!r.affectedRows) throw new Error("El movimiento ya no está rechazado");
+
+    // ---- auditoría
+    await conn.query(
+      `INSERT INTO validaciones_movimiento
+       (movimiento_id, rol, usuario_id, accion, observaciones)
+       VALUES (?, 'COMPRAS', ?, 'CORREGIDO', ?)`,
+      [id, usuarioId, (observaciones && String(observaciones).trim()) || "Corregido por compras"]
+    );
+
+    await conn.commit();
+    res.json({ ok: true });
+  } catch (e) {
+    await conn.rollback();
+    console.error("❌ corregirMovimientoCompras:", e);
+    res.status(400).json({ error: e.message });
+  } finally {
+    conn.release();
+  }
+},
+
+// =====================================================
+// 🏬 ALMACENES PARA EL MODAL DE CORRECCIÓN
+// =====================================================
+listarAlmacenesParaMovimientoCompras: async (req, res) => {
+  try {
+    const { empresaId, tipoMovimiento, almacenSolicitadoId } = req.query;
+    const tipo = (tipoMovimiento || "").toUpperCase();
+
+    if (tipo === "SALIDA") {
+      if (!almacenSolicitadoId) return res.json({ almacenes: [], preseleccion: null });
+      const [[row]] = await pool.query(
+        `SELECT id, nombre FROM almacenes WHERE id = ?`,
+        [almacenSolicitadoId]
+      );
+      return res.json({
+        almacenes: row ? [row] : [],
+        preseleccion: row ? String(row.id) : null,
+      });
+    }
+
+    let [rows] = await pool.query(
+      `SELECT id, nombre FROM almacenes WHERE empresa_id = ? ORDER BY nombre`,
+      [empresaId]
+    );
+
+    if (almacenSolicitadoId && !rows.some((a) => String(a.id) === String(almacenSolicitadoId))) {
+      const [[sol]] = await pool.query(
+        `SELECT id, nombre FROM almacenes WHERE id = ?`,
+        [almacenSolicitadoId]
+      );
+      if (sol) rows = [sol, ...rows];
+    }
+
+    res.json({
+      almacenes: rows,
+      preseleccion: almacenSolicitadoId ? String(almacenSolicitadoId) : null,
+    });
+  } catch (error) {
+    console.error("❌ listarAlmacenesParaMovimientoCompras:", error);
+    res.status(500).json({ error: "Error cargando almacenes" });
+  }
+},
+
+// =====================================================
+// 🔎 STOCK DISPONIBLE (para validar salidas en el modal)
+// =====================================================
+validarStockDisponibleCompras: async (req, res) => {
+  try {
+    const { productoId, empresaId, almacenId } = req.query;
+    const fabricanteId = req.query.fabricanteId || null;
+
+    const [[row]] = await pool.query(
+      `SELECT cantidad FROM stock_producto
+       WHERE producto_id = ? AND empresa_id = ? AND almacen_id = ?
+         AND ((? IS NULL AND fabricante_id IS NULL) OR fabricante_id = ?)`,
+      [productoId, empresaId, almacenId, fabricanteId, fabricanteId]
+    );
+
+    res.json({ cantidad: row?.cantidad || 0 });
+  } catch (error) {
+    console.error("❌ validarStockDisponibleCompras:", error);
+    res.status(500).json({ error: "Error validando stock" });
+  }
+},
 
 listarMotivosMovimiento: async (req, res) => {
   const { tipo } = req.query; // entrada | salida
@@ -2341,8 +2528,15 @@ solicitarEliminacionProducto: async (req, res) => {
     });
 
   } catch (error) {
-    console.error("❌ solicitarEliminacionProducto:", error);
-    res.status(500).json({ error: "Error al solicitar eliminación" });
+    console.error(
+      "❌ solicitarEliminacionProducto:",
+      error.code,
+      error.sqlMessage || error.message
+    );
+    res.status(500).json({
+      error: "Error al solicitar eliminación",
+      detalle: error.sqlMessage || error.message
+    });
   } finally {
     conn.release();
   }
