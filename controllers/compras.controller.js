@@ -1007,7 +1007,7 @@ corregirMovimientoCompras: async (req, res) => {
     if (!esSalida && precio !== undefined && precio !== null && precio !== "") {
       precioFinal = Number(precio);
       if (isNaN(precioFinal) || precioFinal < 0) throw new Error("Precio inválido");
-      precioFinal = Number(precioFinal.toFixed(2));
+      precioFinal = Number(precioFinal.toFixed(6));
     }
 
     // ---- almacén (en salidas no se puede cambiar)
@@ -1508,6 +1508,15 @@ listarMovimientosTodosCompras: async (req, res) => {
         mi.observaciones AS observaciones_compras,
 
         (
+          SELECT vm.observaciones
+          FROM validaciones_movimiento vm
+          WHERE vm.movimiento_id = mi.id
+            AND vm.rol = 'LOGISTICA'
+          ORDER BY vm.created_at DESC
+          LIMIT 1
+        ) AS observaciones_logistica,
+
+        (
           SELECT CONCAT(IFNULL(mrm.nombre, ''), ' - ', IFNULL(vm.observaciones, ''))
           FROM validaciones_movimiento vm
           LEFT JOIN motivos_rechazo_movimiento mrm
@@ -1748,7 +1757,7 @@ crearMovimientoEntrada: async (req, res) => {
         "entrada",
         Number(cantidad),
         Number(cantidad),
-        precio ? Number(Number(precio).toFixed(2)) : null,
+        precio ? Number(Number(precio).toFixed(6)) : null,
 
         // 🔥 AQUÍ ESTÁ LA MAGIA
         nuevo_stock,
@@ -1871,7 +1880,7 @@ crearMovimientoSaldoInicial: async (req, res) => {
         "saldo_inicial",
         cantidad,
         cantidad,
-        precio ? Number(Number(precio).toFixed(2)) : null,
+        precio ? Number(Number(precio).toFixed(6)) : null,
 
         // 🔥 ESTO ES LO QUE TE FALTABA
         nuevo_stock,
