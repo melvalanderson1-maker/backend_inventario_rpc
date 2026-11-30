@@ -7,6 +7,7 @@ const bodyParser = require("body-parser");
 
 // BD
 const { initDB } = require("./config/db");
+const { initSocket, emitir } = require("./socket");
 
 // RUTAS
 const pagosRoutes = require("./routes/pagos.routes");
@@ -50,6 +51,25 @@ app.options("*", cors(corsOptions));
 
 
 app.use(bodyParser.json());
+
+// 🔴 TIEMPO REAL: tras cualquier cambio exitoso en /api, avisa a los clientes
+app.use((req, res, next) => {
+  const esEscritura = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
+  const ignorar = req.originalUrl.startsWith("/auth");
+
+  if (esEscritura && !ignorar) {
+    res.on("finish", () => {
+      console.log("🧾", req.method, req.originalUrl, "→", res.statusCode);
+      if (res.statusCode < 400) {
+        emitir("productos:cambio");
+        emitir("movimientos:cambio");
+        emitir("stock:cambio");
+        emitir("cambios_almacen:cambio");
+      }
+    });
+  }
+  next();
+});
 
 // Conexión BD
 (async () => {
@@ -112,5 +132,8 @@ app.get("/", (req, res) => {
 });
 
 // Puerto
+const http = require("http");
 const PORT = process.env.PORT || 4000;
-app.listen(PORT, () => console.log(`🚀 Backend escuchando en puerto ${PORT}`));
+const server = http.createServer(app);
+initSocket(server);
+server.listen(PORT, () => console.log(`🚀 Backend escuchando en puerto ${PORT}`));

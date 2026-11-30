@@ -1017,11 +1017,6 @@ listarMovimientosTodos: async (req, res) => {
 },
 
 
-
-
-
-
-
 detalleMovimiento: async (req, res) => {
   try {
     const { id } = req.params;

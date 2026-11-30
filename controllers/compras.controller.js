@@ -1007,7 +1007,7 @@ corregirMovimientoCompras: async (req, res) => {
     if (!esSalida && precio !== undefined && precio !== null && precio !== "") {
       precioFinal = Number(precio);
       if (isNaN(precioFinal) || precioFinal < 0) throw new Error("Precio inválido");
-      precioFinal = Number(precioFinal.toFixed(6));
+      precioFinal = Number(precioFinal.toFixed(8));
     }
 
     // ---- almacén (en salidas no se puede cambiar)
@@ -1757,7 +1757,7 @@ crearMovimientoEntrada: async (req, res) => {
         "entrada",
         Number(cantidad),
         Number(cantidad),
-        precio ? Number(Number(precio).toFixed(6)) : null,
+        precio ? Number(Number(precio).toFixed(8)) : null,
 
         // 🔥 AQUÍ ESTÁ LA MAGIA
         nuevo_stock,
@@ -1880,7 +1880,7 @@ crearMovimientoSaldoInicial: async (req, res) => {
         "saldo_inicial",
         cantidad,
         cantidad,
-        precio ? Number(Number(precio).toFixed(6)) : null,
+        precio ? Number(Number(precio).toFixed(8)) : null,
 
         // 🔥 ESTO ES LO QUE TE FALTABA
         nuevo_stock,
@@ -2098,8 +2098,10 @@ validarMovimientoLogistica: async (req, res) => {
     const { accion, observaciones } = req.body;
     const usuarioId = req.user.id;
 
+    await conn.beginTransaction();
+
     const [[mov]] = await conn.query(
-      `SELECT estado FROM movimientos_inventario WHERE id = ?`,
+      `SELECT * FROM movimientos_inventario WHERE id = ? FOR UPDATE`,
       [id]
     );
 
@@ -2107,12 +2109,45 @@ validarMovimientoLogistica: async (req, res) => {
     if (mov.estado !== "PENDIENTE_LOGISTICA")
       throw new Error("Movimiento no está pendiente de logística");
 
+    // Evita que dos validaciones del mismo producto se crucen
+    await conn.query(
+      `SELECT id FROM productos WHERE id = ? FOR UPDATE`,
+      [mov.producto_id]
+    );
+
+    // Al validar, se recalcula el saldo desde el último movimiento ya validado
+    if (accion === "VALIDAR") {
+      const r = await calcularCostoYStock(conn, {
+        producto_id: mov.producto_id,
+        empresa_id: mov.empresa_id,
+        almacen_id: mov.almacen_id,
+        fabricante_id: mov.fabricante_id,
+        cantidad: Number(mov.cantidad),
+        precio: Number(mov.precio || 0),
+        tipo: mov.tipo_movimiento
+      });
+
+      await conn.query(
+        `UPDATE movimientos_inventario
+         SET stock_resultante = ?,
+             costo_promedio_resultante = ?,
+             valor_stock_resultante = ?,
+             costo_anterior = ?
+         WHERE id = ?`,
+        [
+          r.nuevo_stock,
+          r.nuevo_costo,
+          r.nuevo_valor,
+          mov.tipo_movimiento === "salida" ? r.costo_anterior : mov.costo_anterior,
+          id
+        ]
+      );
+    }
+
     const nuevoEstado =
       accion === "VALIDAR"
         ? "VALIDADO_LOGISTICA"
         : "RECHAZADO_LOGISTICA";
-
-    await conn.beginTransaction();
 
     await conn.query(
       `UPDATE movimientos_inventario
