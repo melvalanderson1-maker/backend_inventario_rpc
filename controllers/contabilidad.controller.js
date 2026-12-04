@@ -2,7 +2,7 @@ const { initDB } = require("../config/db");
 
 const { uploadImage } = require("../services/storage.service"); // tu función cloud
 
-
+const { notificar } = require("../services/notificaciones.service");
 
 
 let pool;
@@ -10,7 +10,7 @@ let pool;
 
 
 /* =====================================================
-   🔧 FUNCIÓN LOCAL PARA CÓDIGO BASE (DENTRO DEL CONTROLLER)
+    FUNCIÓN LOCAL PARA CÓDIGO BASE (DENTRO DEL CONTROLLER)
    ===================================================== */
 function obtenerCodigoBaseRobusto(codigo) {
   if (!codigo) return "";
@@ -39,7 +39,7 @@ function obtenerCodigoBaseRobusto(codigo) {
 
 module.exports = {
   // =====================================================
-  // 📦 LISTAR PRODUCTOS
+  //  LISTAR PRODUCTOS
   // =====================================================
 
   
@@ -128,13 +128,13 @@ module.exports = {
 
       res.json({ productos: rows });
     } catch (error) {
-      console.error("❌ listarProductos logística:", error);
+      console.error(" listarProductos logística:", error);
       res.status(500).json({ error: "Error listando productos logística" });
     }
   },
 
   // =====================================================
-  // 📂 LISTAR CATEGORÍAS
+  //  LISTAR CATEGORÍAS
   // =====================================================
   listarCategorias: async (req, res) => {
     try {
@@ -146,7 +146,7 @@ module.exports = {
 
       res.json({ categorias: rows });
     } catch (error) {
-      console.error("❌ listarCategorias logística:", error);
+      console.error(" listarCategorias logística:", error);
       res.status(500).json({ error: "Error listando categorías" });
     }
   },
@@ -223,7 +223,7 @@ module.exports = {
         },
       });
     } catch (error) {
-      console.error("❌ obtenerProducto logística:", error);
+      console.error(" obtenerProducto logística:", error);
       res.status(500).json({ error: "Error obteniendo producto" });
     }
   },
@@ -281,7 +281,7 @@ listarPendientes: async (req, res) => {
     console.log("🧪 BACKEND MOVIMIENTO SAMPLE:", rows[0]);
     res.json(rows);
   } catch (error) {
-    console.error("❌ listarPendientes logística:", error);
+    console.error(" listarPendientes logística:", error);
     res.status(500).json({ error: "Error listando pendientes logística" });
   }
 },
@@ -299,7 +299,7 @@ listarAlmacenesParaMovimiento: async (req, res) => {
 
     const tipo = (tipoMovimiento || "").toUpperCase();
 
-    console.log("📦 listarAlmacenesParaMovimiento →", {
+    console.log(" listarAlmacenesParaMovimiento →", {
       productoId,
       empresaId,
       fabricanteId,
@@ -331,10 +331,10 @@ listarAlmacenesParaMovimiento: async (req, res) => {
     }
 
     // ------------------------------------
-    // 📥 ENTRADA / SALDO / AJUSTE
+    //  ENTRADA / SALDO / AJUSTE
     // ------------------------------------
     if (["ENTRADA", "SALDO_INICIAL", "AJUSTE"].includes(tipo)) {
-      // 🔥 Traer almacenes de la empresa
+      //  Traer almacenes de la empresa
       const [rows] = await pool.query(
         `
         SELECT id, nombre
@@ -347,7 +347,7 @@ listarAlmacenesParaMovimiento: async (req, res) => {
 
       let almacenes = rows || [];
 
-      // 🔥 SI EL ALMACÉN SOLICITADO NO EXISTE EN ESA LISTA → AGREGARLO
+      //  SI EL ALMACÉN SOLICITADO NO EXISTE EN ESA LISTA → AGREGARLO
       if (almacenSolicitadoId) {
         const existe = almacenes.some(
           (a) => String(a.id) === String(almacenSolicitadoId)
@@ -377,10 +377,10 @@ listarAlmacenesParaMovimiento: async (req, res) => {
       });
     }
 
-    console.log("⚠️ Tipo desconocido:", tipo);
+    console.log(" Tipo desconocido:", tipo);
     res.json({ almacenes: [], preseleccion: null });
   } catch (error) {
-    console.error("❌ listarAlmacenesParaMovimiento:", error);
+    console.error(" listarAlmacenesParaMovimiento:", error);
     res.status(500).json({ error: "Error cargando almacenes" });
   }
 },
@@ -410,7 +410,7 @@ getUltimaObservacionContabilidad: async (req, res) => {
 
     res.json({ observaciones: row?.observaciones || "" });
   } catch (error) {
-    console.error("❌ getUltimaObservacionLogistica:", error);
+    console.error(" getUltimaObservacionLogistica:", error);
     res.status(500).json({ error: "Error obteniendo observación logística" });
   }
 },
@@ -487,10 +487,18 @@ validarMovimiento: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "MOV_APROBADO_FINAL",
+      entidadId: Number(movimientoId),
+      detalle: { movimiento: movimientoId },
+    });
+
     res.json({ ok: true });
   } catch (error) {
     await conn.rollback();
-    console.error("❌ validarMovimiento:", error);
+    console.error(" validarMovimiento:", error);
     res.status(500).json({ ok: false, error: error.message });
   } finally {
     conn.release();
@@ -554,9 +562,17 @@ rechazarMovimientoContabilidad: async (req, res) => {
       [movimientoId, usuarioId, observaciones.trim()]
     );
 
+    await notificar({
+      actorId: usuarioId,
+      tipo: "MOV_RECHAZADO_CONTABILIDAD",
+      entidadId: Number(movimientoId),
+      detalle: { movimiento: movimientoId, motivo: observaciones.trim(), devuelto_a: "LOGISTICA" },
+    });
+
     res.json({ ok: true });
+
   } catch (error) {
-    console.error("❌ rechazarMovimientoContabilidad:", error);
+    console.error(" rechazarMovimientoContabilidad:", error);
     res.status(500).json({ error: "Error rechazando movimiento" });
   }
 },
@@ -605,7 +621,7 @@ listarAlmacenesPorProducto: async (req, res) => {
 
     res.json(rows);
   } catch (error) {
-    console.error("❌ listarAlmacenesPorProducto:", error);
+    console.error(" listarAlmacenesPorProducto:", error);
     res.status(500).json({ error: "Error cargando almacenes" });
   }
 },
@@ -698,10 +714,10 @@ listarMovimientosTodosContabilidad: async (req, res) => {
     sql += " ORDER BY mi.created_at DESC";
 
     const [rows] = await pool.query(sql, params);
-    console.log("🧪 MOVIMIENTOS GLOBAL SAMPLE:", rows[0]);
+    console.log(" MOVIMIENTOS GLOBAL SAMPLE:", rows[0]);
     res.json(rows);
   } catch (error) {
-    console.error("❌ listarMovimientosTodos:", error);
+    console.error(" listarMovimientosTodos:", error);
     res.status(500).json({ error: "Error obteniendo movimientos" });
   }
 },
@@ -750,7 +766,7 @@ listarMovimientosTodosContabilidad: async (req, res) => {
 
       res.json(rows);
     } catch (error) {
-      console.error("❌ listarCambiosAlmacenTodos:", error);
+      console.error(" listarCambiosAlmacenTodos:", error);
       res.status(500).json({ error: "Error listando todos los cambios de almacén" });
     }
   },
@@ -780,7 +796,7 @@ validarStockDisponible: async (req, res) => {
 
     res.json({ cantidad: row?.cantidad || 0 });
   } catch (error) {
-    console.error("❌ validarStockDisponible:", error);
+    console.error(" validarStockDisponible:", error);
     res.status(500).json({ error: "Error validando stock" });
   }
 },
@@ -801,7 +817,7 @@ validarStockDisponible: async (req, res) => {
   },
 
   // =====================================================
-  // ❌ RECHAZAR MOVIMIENTO
+  //  RECHAZAR MOVIMIENTO
   // =====================================================
 rechazarMovimiento: async (req, res) => {
   try {
@@ -847,7 +863,7 @@ rechazarMovimiento: async (req, res) => {
 
     res.json({ ok: true });
   } catch (error) {
-    console.error("❌ rechazarMovimiento:", error);
+    console.error(" rechazarMovimiento:", error);
     res.status(500).json({ error: "Error rechazando movimiento" });
   }
 },
@@ -957,10 +973,10 @@ listarMovimientosPorProducto: async (req, res) => {
     sql += " ORDER BY mi.created_at DESC";
 
     const [rows] = await pool.query(sql, params);
-    console.log("🧪 MOVIMIENTOS POR PRODUCTO SAMPLE:", rows[0]);
+    console.log(" MOVIMIENTOS POR PRODUCTO SAMPLE:", rows[0]);
     res.json(rows);
   } catch (error) {
-    console.error("❌ listarMovimientosPorProducto logística:", error);
+    console.error(" listarMovimientosPorProducto logística:", error);
     res.status(500).json({ error: "Error obteniendo movimientos" });
   }
 },
@@ -1095,7 +1111,7 @@ stockCompleto: async (req, res) => {
 
     res.json(Object.values(agrupado));
   } catch (error) {
-    console.error("❌ stockCompleto:", error);
+    console.error(" stockCompleto:", error);
     res.status(500).json({ error: "Error obteniendo stock completo" });
   }
 },
@@ -1146,19 +1162,11 @@ stockCompleto: async (req, res) => {
 
       res.json(rows);
     } catch (error) {
-      console.error("❌ listarHistorial logística:", error);
+      console.error(" listarHistorial logística:", error);
       res.status(500).json({ error: "Error listando historial logística" });
     }
   },
   
-
-
-
-
-
-  // =====================================================
-// 🔁 CREAR CAMBIO DE ALMACÉN (NO TOCA STOCK)
-// =====================================================
 
 // =====================================================
 // 🏬 ALMACENES POR EMPRESA
@@ -1213,7 +1221,7 @@ listarFabricantesPorAlmacen: async (req, res) => {
 
     res.json(rows);
   } catch (error) {
-    console.error("❌ listarFabricantesPorAlmacen:", error);
+    console.error(" listarFabricantesPorAlmacen:", error);
     res.status(500).json({ error: "Error listando fabricantes" });
   }
 },
@@ -1379,6 +1387,14 @@ crearCambioAlmacen: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "CAMBIO_ALMACEN_CREADO",
+      entidadId: rCambio.insertId,
+      detalle: { cambio: rCambio.insertId, productoId, cantidad: cant },
+    });
+
     res.json({ ok: true, cambioId: rCambio.insertId });
   } catch (error) {
     await conn.rollback();
@@ -1513,6 +1529,14 @@ validarCambioAlmacenConEdicion: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "CAMBIO_ALMACEN_VALIDADO",
+      entidadId: Number(id),
+      detalle: { cambio: id },
+    });
+
     res.json({ ok: true });
   } catch (error) {
     await conn.rollback();
@@ -1716,6 +1740,14 @@ validarCambioAlmacen: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "CAMBIO_ALMACEN_VALIDADO",
+      entidadId: Number(id),
+      detalle: { cambio: id },
+    });
+
     res.json({ ok: true });
   } catch (error) {
     await conn.rollback();
@@ -1767,6 +1799,13 @@ validarCambioAlmacen: async (req, res) => {
         `,
         [id, usuarioId, observaciones]
       );
+
+      await notificar({
+        actorId: usuarioId,
+        tipo: "CAMBIO_ALMACEN_RECHAZADO",
+        entidadId: Number(id),
+        detalle: { cambio: id, motivo: observaciones },
+      });
 
       res.json({ ok: true });
     } catch (error) {
@@ -1946,6 +1985,14 @@ rechazarMovimiento: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "MOV_RECHAZADO_CONTABILIDAD",
+      entidadId: Number(movimientoId),
+      detalle: { movimiento: movimientoId, motivo, devuelto_a: "LOGISTICA" },
+    });
+
     res.json({ ok: true });
   } catch (error) {
     await conn.rollback();
@@ -2233,6 +2280,15 @@ guardarGeneralMovimiento: async (req, res) => {
       );
     }
     await conn.commit();
+
+    if (validar === "1" || validar === "true" || validar === true) {
+      await notificar({
+        actorId: usuarioId,
+        tipo: "MOV_APROBADO_FINAL",
+        entidadId: Number(movimientoId),
+        detalle: { movimiento: movimientoId },
+      });
+    }
 
     // 🔥 TRAER DATOS ACTUALIZADOS
     const [[movActualizado]] = await conn.query(

@@ -52,10 +52,12 @@ app.options("*", cors(corsOptions));
 
 app.use(bodyParser.json());
 
-// 🔴 TIEMPO REAL: tras cualquier cambio exitoso en /api, avisa a los clientes
+//  TIEMPO REAL: tras cualquier cambio exitoso en /api, avisa a los clientes
 app.use((req, res, next) => {
   const esEscritura = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
-  const ignorar = req.originalUrl.startsWith("/auth");
+  const ignorar =
+    req.originalUrl.startsWith("/auth") ||
+    req.originalUrl.startsWith("/api/notificaciones");
 
   if (esEscritura && !ignorar) {
     res.on("finish", () => {
@@ -122,6 +124,7 @@ app.use("/api/atributos", require("./routes/atributos.routes"));
 
 
 app.use("/api/compras", comprasRoutes);
+app.use("/api/notificaciones", require("./routes/notificaciones.routes"));
 app.use("/api", catalogosRoutes);
 
 

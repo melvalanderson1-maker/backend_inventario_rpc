@@ -1,5 +1,6 @@
 // backend/socket.js
 const { Server } = require("socket.io");
+const jwt = require("jsonwebtoken");
 
 let io = null;
 
@@ -14,8 +15,22 @@ function initSocket(httpServer) {
     },
   });
 
+  // Si trae token válido, identifica al usuario. Si no, igual conecta
+  // (sigue recibiendo los eventos generales, pero no las notificaciones).
+  io.use((socket, next) => {
+    const token = socket.handshake.auth?.token;
+    if (token) {
+      try {
+        const payload = jwt.verify(token, process.env.JWT_SECRET);
+        socket.data.userId = payload.id;
+      } catch (_) {}
+    }
+    next();
+  });
+
   io.on("connection", (socket) => {
-    console.log("🔌 Cliente conectado:", socket.id);
+    if (socket.data.userId) socket.join(`u:${socket.data.userId}`);
+    console.log("🔌 Cliente conectado:", socket.id, socket.data.userId ? `(usuario ${socket.data.userId})` : "");
     socket.on("disconnect", () => {
       console.log("🔌 Cliente desconectado:", socket.id);
     });
@@ -29,4 +44,8 @@ function emitir(evento, datos = {}) {
   if (io) io.emit(evento, datos);
 }
 
-module.exports = { initSocket, emitir };
+function emitirAUsuario(usuarioId, evento, datos = {}) {
+  if (io) io.to(`u:${usuarioId}`).emit(evento, datos);
+}
+
+module.exports = { initSocket, emitir, emitirAUsuario };

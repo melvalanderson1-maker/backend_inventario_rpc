@@ -3,6 +3,8 @@ const { uploadImage } = require("../services/storage.service");
 
 const { calcularCostoYStock } = require("../services/inventario.service");
 
+const { notificar } = require("../services/notificaciones.service");
+
 let pool;
 (async () => (pool = await initDB()))();
 
@@ -537,6 +539,14 @@ validarMovimiento: async (req, res) => {
       );
 
       await conn.commit();
+
+      await notificar({
+        actorId: usuarioId,
+        tipo: "MOV_CORREGIDO_LOGISTICA",
+        entidadId: Number(movimientoId),
+        detalle: { movimiento: movimientoId },
+      });
+
       return res.json({ ok: true });
     }
 
@@ -816,6 +826,14 @@ validarMovimiento: async (req, res) => {
 
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "MOV_VALIDADO_LOGISTICA",
+      entidadId: Number(movimientoId),
+      detalle: { movimiento: movimientoId },
+    });
+
     res.json({ ok: true });
   } catch (error) {
     await conn.rollback();
@@ -825,12 +843,6 @@ validarMovimiento: async (req, res) => {
     conn.release();
   }
 },
-
-
-
-
-
-
 
 listarAlmacenesPorProducto: async (req, res) => {
   try {
@@ -878,10 +890,6 @@ listarAlmacenesPorProducto: async (req, res) => {
 },
 
 
-
-
-
-
   // =====================================================
   // 🔎 VALIDAR EXISTENCIA DE ENTRADA
   // =====================================================
@@ -910,8 +918,6 @@ validarStockDisponible: async (req, res) => {
     res.status(500).json({ error: "Error validando stock" });
   }
 },
-
-
 
 
 //LISTAR TODO COMPLETO PARA  LOGISTICA
@@ -1073,12 +1079,6 @@ detalleMovimiento: async (req, res) => {
     res.status(500).json({ ok: false, error: error.message });
   }
 },
-
-
-
-
-
-
 
 
 getUltimaObservacionLogistica: async (req, res) => {
@@ -1313,8 +1313,15 @@ rechazarMovimiento: async (req, res) => {
     `,
       [movimientoId, usuarioId, observaciones]
     );
+    await notificar({
+      actorId: usuarioId,
+      tipo: "MOV_RECHAZADO_LOGISTICA",
+      entidadId: Number(movimientoId),
+      detalle: { movimiento: movimientoId, motivo: observaciones },
+    });
 
     res.json({ ok: true });
+
   } catch (error) {
     console.error("❌ rechazarMovimiento:", error);
     res.status(500).json({ error: "Error rechazando movimiento" });
@@ -1847,6 +1854,14 @@ crearCambioAlmacen: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "CAMBIO_ALMACEN_CREADO",
+      entidadId: rCambio.insertId,
+      detalle: { cambio: rCambio.insertId, productoId: productoId, cantidad: cant },
+    });
+
     res.json({ ok: true, cambioId: rCambio.insertId });
   } catch (error) {
     await conn.rollback();
@@ -2142,6 +2157,14 @@ validarCambioAlmacenConEdicion: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "CAMBIO_ALMACEN_VALIDADO",
+      entidadId: Number(id),
+      detalle: { cambio: id },
+    });
+
     res.json({ ok: true });
   } catch (error) {
     await conn.rollback();
@@ -2298,6 +2321,14 @@ validarCambioAlmacen: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "CAMBIO_ALMACEN_VALIDADO",
+      entidadId: Number(id),
+      detalle: { cambio: id },
+    });
+
     res.json({ ok: true });
   } catch (error) {
     await conn.rollback();
@@ -2350,6 +2381,13 @@ validarCambioAlmacen: async (req, res) => {
         [id, usuarioId, observaciones]
       );
 
+      await notificar({
+        actorId: usuarioId,
+        tipo: "CAMBIO_ALMACEN_RECHAZADO",
+        entidadId: Number(id),
+        detalle: { cambio: id, motivo: observaciones },
+      });
+
       res.json({ ok: true });
     } catch (error) {
       console.error("❌ rechazarCambioAlmacen:", error);
@@ -2392,6 +2430,13 @@ validarCambioAlmacen: async (req, res) => {
         `,
         [id, usuarioId, observaciones.trim()]
       );
+
+      await notificar({
+        actorId: usuarioId,
+        tipo: "CAMBIO_ALMACEN_REABIERTO",
+        entidadId: Number(id),
+        detalle: { cambio: id, motivo: observaciones },
+      });
 
       res.json({ ok: true });
     } catch (error) {
@@ -2499,6 +2544,14 @@ validarCambioAlmacen: async (req, res) => {
        VALUES (?, 'LOGISTICA', ?, 'DERIVADO', ?)`,
       [movimientoId, req.user.id, texto]
     );
+
+    await notificar({
+      actorId: req.user.id,
+      tipo: "MOV_DERIVADO_COMPRAS",
+      entidadId: Number(movimientoId),
+      detalle: { movimiento: movimientoId, motivo: texto },
+    });
+
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -2577,7 +2630,16 @@ validarCambioAlmacen: async (req, res) => {
       );
 
       await conn.commit();
+
+      await notificar({
+        actorId: usuarioId,
+        tipo: "MOV_CORREGIDO_LOGISTICA",
+        entidadId: Number(movimientoId),
+        detalle: { movimiento: movimientoId },
+      });
+
       res.json({ ok: true });
+
     } catch (error) {
       await conn.rollback();
       console.error("❌ corregirMovimientoContabilidad:", error);

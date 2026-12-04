@@ -8,14 +8,10 @@
 
   const { calcularCostoYStock } = require("../services/inventario.service");
 
-  
+  const { notificar } = require("../services/notificaciones.service");
 
   let pool;
   (async () => pool = await initDB())();
-
-
-
-
 
 
   const actualizarStock = async (conn, {
@@ -535,6 +531,14 @@ crearProducto: async (req, res) => {
     }
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "PRODUCTO_CREADO",
+      entidadId: productoPadreId,
+      detalle: { productoId: productoPadreId },
+    });
+
     res.json({ ok: true, productoId: productoPadreId });
 
   } catch (e) {
@@ -956,7 +960,15 @@ reenviarMovimientoCompras: async (req, res) => {
       [id]
     );
 
+    await notificar({
+      actorId: req.user.id,
+      tipo: "MOV_REENVIADO_COMPRAS",
+      entidadId: Number(id),
+      detalle: { movimiento: id },
+    });
+
     res.json({ ok: true });
+
   } catch (e) {
     console.error("❌ reenviarMovimientoCompras:", e);
     res.status(400).json({ error: e.message });
@@ -1075,7 +1087,16 @@ corregirMovimientoCompras: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "MOV_CORREGIDO_COMPRAS",
+      entidadId: Number(id),
+      detalle: { movimiento: id },
+    });
+
     res.json({ ok: true });
+
   } catch (e) {
     await conn.rollback();
     console.error("❌ corregirMovimientoCompras:", e);
@@ -1728,7 +1749,7 @@ crearMovimientoEntrada: async (req, res) => {
         tipo: "entrada"
       });
 
-    await conn.query(
+    const [resMov] = await conn.query(
       `INSERT INTO movimientos_inventario (
         producto_id,
         empresa_id,
@@ -1775,6 +1796,18 @@ crearMovimientoEntrada: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "MOV_ENTRADA_CREADA",
+      entidadId: resMov.insertId,
+      detalle: {
+        productoId,
+        cantidad: Number(cantidad),
+        movimiento: resMov.insertId,
+      },
+    });
+
     res.json({ ok: true });
 
   } catch (e) {
@@ -1898,6 +1931,14 @@ crearMovimientoSaldoInicial: async (req, res) => {
 
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "MOV_SALDO_INICIAL_CREADO",
+      entidadId: resMov.insertId,
+      detalle: { productoId, cantidad, movimiento: resMov.insertId },
+    });
+
     res.json({ ok: true });
 
   } catch (e) {
@@ -1983,7 +2024,7 @@ crearMovimientoSalida: async (req, res) => {
       tipo: "salida"
     });
 
-    await conn.query(
+    const [resMov] = await conn.query(
       `INSERT INTO movimientos_inventario (
         producto_id,
         empresa_id,
@@ -2032,6 +2073,18 @@ crearMovimientoSalida: async (req, res) => {
     );
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: "MOV_SALIDA_CREADA",
+      entidadId: resMov.insertId,
+      detalle: {
+        productoId,
+        cantidad,
+        movimiento: resMov.insertId,
+      },
+    });
+
     res.json({ ok: true });
 
   } catch (error) {
@@ -2450,6 +2503,14 @@ editarProducto: async (req, res) => {
     }
 
     await conn.commit();
+
+    await notificar({
+      actorId: req.user.id,
+      tipo: "PRODUCTO_EDITADO",
+      entidadId: Number(id),
+      detalle: { productoId: id },
+    });
+
     res.json({ mensaje: "Producto actualizado correctamente" });
 
   } catch (error) {
@@ -2615,6 +2676,17 @@ confirmarEliminacionProducto: async (req, res) => {
         error: "Código inválido o expirado"
       });
     }
+
+        // nombre del producto ANTES de borrarlo (para la notificación)
+    const [[prodNoti]] = await conn.query(
+      "SELECT codigo, codigo_modelo, descripcion FROM productos WHERE id = ?",
+      [id]
+    );
+    const nombreProd = prodNoti
+      ? [prodNoti.codigo_modelo || prodNoti.codigo, (prodNoti.descripcion || "").slice(0, 60)]
+          .filter(Boolean)
+          .join(" - ")
+      : `#${id}`;
 
     // ============================
     // 🟢 INACTIVAR
@@ -2798,6 +2870,13 @@ confirmarEliminacionProducto: async (req, res) => {
     }
 
     await conn.commit();
+
+    await notificar({
+      actorId: usuarioId,
+      tipo: tipo === "inactivar" ? "PRODUCTO_INACTIVADO" : "PRODUCTO_ELIMINADO",
+      entidadId: tipo === "fisico" ? null : Number(id),
+      detalle: { producto: nombreProd },
+    });
 
     return res.json({
       mensaje: "Acción ejecutada correctamente"
